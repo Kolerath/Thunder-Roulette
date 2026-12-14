@@ -471,6 +471,7 @@ function Get-ProfileSettings {
         $maximumBR = if ($saved.PSObject.Properties['MaximumBR']) { [double]$saved.MaximumBR } else { 14.0 }
         return [pscustomobject]@{
             ClearSequenceOnExit = $clearOnExit
+            LastNation = if ($saved.PSObject.Properties['LastNation']) { [string]$saved.LastNation } else { '' }
             Domain = if ($saved.PSObject.Properties['Domain']) { Normalize-Domain ([string]$saved.Domain) } else { 'Any' }
             MinimumBR = $minimumBR
             MaximumBR = $maximumBR
@@ -488,6 +489,7 @@ function Get-ProfileSettings {
     }
     catch {
         return [pscustomobject]@{
+            LastNation = ''
             ClearSequenceOnExit = $false; Domain = 'Any'; MinimumBR = 1.0; MaximumBR = 14.0; BRRollMode = 'Exact'
             SessionRollNation = $true; SessionRollBR = $true
             SessionRollChallenge = $true; SessionRollFunMode = $true
@@ -522,6 +524,7 @@ function Save-ProfileSettings([bool] $clearSequenceOnExit, [double] $minimumBR, 
         CampaignStageIndex = $campaignStageIndex
         CampaignBR = $campaignBR
         CurrentBRResult = $currentBRResult
+        LastNation = $script:activeSettings.LastNation
         CurrentChallengeId = $currentChallengeId
     } |
         ConvertTo-Json |
@@ -1350,6 +1353,14 @@ $clearCurrentFunMode = {
     $funModeRule.Text = 'Draw a lineup constraint for additional questionable decisions.'
 }
 
+function Set-NationDisplay([string] $selection) {
+    if ($selection -notin @(Get-EligibleNations $script:activeSettings.Domain)) { $selection = '' }
+    $script:activeSettings.LastNation = $selection
+    $nationName.Text = if ($selection) { $selection } else { 'Ready?' }
+    $icon = if ($selection) { Join-Path $appRoot "Assets\NationIcons\$($nations[$selection])" } else { $emptyImagePath }
+    $nationImage.Source = New-BitmapImage $icon
+}
+
 $applyDomain = {
     param([string] $domain, [bool] $save = $true)
     $domain = Normalize-Domain $domain
@@ -1361,8 +1372,8 @@ $applyDomain = {
     }
     if ($script:currentChallenge -and -not (Test-ContentDomain $script:currentChallenge $domain)) { & $clearCurrentChallenge }
     & $clearCurrentFunMode
-    $nationName.Text = 'Ready?'
-    $nationImage.Source = New-BitmapImage $emptyImagePath
+    if ($save) { Set-NationDisplay '' }
+    else { Set-NationDisplay $script:activeSettings.LastNation }
     & $updateRemainingText
     & $updateChallengeRemainingText
     & $updateFunModeRemainingText
@@ -1382,6 +1393,7 @@ $setActiveProfile = {
     Save-ProfileStore
 
     $script:activeSettings = Get-ProfileSettings
+    $script:currentChallenge = $null
     $script:domainChanging = $true
     $domainSelector.SelectedValue = [string]$script:activeSettings.Domain
     $script:domainChanging = $false
@@ -1397,7 +1409,6 @@ $setActiveProfile = {
     Save-ProfileSettings ([bool]$script:activeSettings.ClearSequenceOnExit) ([double]$script:activeSettings.MinimumBR) ([double]$script:activeSettings.MaximumBR)
     $brRangeText.Text = ('Range {0:N1}-{1:N1} | {2}' -f $script:activeSettings.MinimumBR, $script:activeSettings.MaximumBR, $(if ($script:activeSettings.BRRollMode -eq 'Bracket') { 'BR brackets' } else { 'Specific BR' }))
     & $updateRollSessionAvailability
-    $nationName.Text = 'Ready?'
     $brResult.Text = if ([string]::IsNullOrWhiteSpace([string]$script:activeSettings.CurrentBRResult)) { [string][char]0x2014 } else { [string]$script:activeSettings.CurrentBRResult }
     $restoredChallenge = @($script:challenges | Where-Object { $_.Id -eq [string]$script:activeSettings.CurrentChallengeId -and (Test-ContentDomain $_ $script:activeSettings.Domain) } | Select-Object -First 1)
     if ($restoredChallenge.Count -gt 0) {
@@ -1417,7 +1428,6 @@ $setActiveProfile = {
     }
     $funModeName.Text = 'No fun mode drawn'
     $funModeRule.Text = 'Draw a lineup constraint for additional questionable decisions.'
-    $nationImage.Source = New-BitmapImage $emptyImagePath
     & $updateRemainingText
     & $updateChallengeRemainingText
     & $updateFunModeRemainingText
@@ -1549,8 +1559,8 @@ $manageButton.Add_Click({
                 Save-DomainSettings
                 if ([string]$script:activeSettings.Domain -eq $selectedDomain) {
                     Reset-NationQueue
-                    $nationName.Text = 'Ready?'
-                    $nationImage.Source = New-BitmapImage $emptyImagePath
+                    Set-NationDisplay ''
+                    Save-ProfileSettings $script:activeSettings.ClearSequenceOnExit $script:activeSettings.MinimumBR $script:activeSettings.MaximumBR
                     & $updateRemainingText
                 }
             })
@@ -1764,6 +1774,8 @@ $manageButton.Add_Click({
         Save-DomainSettings
         & $refreshDomainEligibility
         Reset-NationQueue
+        Set-NationDisplay $script:activeSettings.LastNation
+        Save-ProfileSettings $script:activeSettings.ClearSequenceOnExit $script:activeSettings.MinimumBR $script:activeSettings.MaximumBR
         & $updateRemainingText
     })
 
@@ -2091,15 +2103,15 @@ $manageButton.Add_Click({
 
 $rollNation = {
     $selectedNation = Get-NextNation
-    $nationName.Text = $selectedNation
-    $nationImage.Source = New-BitmapImage (Join-Path $appRoot "Assets\NationIcons\$($nations[$selectedNation])")
+    Set-NationDisplay $selectedNation
+    Save-ProfileSettings $script:activeSettings.ClearSequenceOnExit $script:activeSettings.MinimumBR $script:activeSettings.MaximumBR
     & $updateRemainingText
 }
 
 $resetButton.Add_Click({
     Reset-NationQueue
-    $nationName.Text = 'Ready?'
-    $nationImage.Source = New-BitmapImage $emptyImagePath
+    Set-NationDisplay ''
+    Save-ProfileSettings $script:activeSettings.ClearSequenceOnExit $script:activeSettings.MinimumBR $script:activeSettings.MaximumBR
     & $updateRemainingText
 })
 
@@ -2154,8 +2166,7 @@ $resetAllButton.Add_Click({
     Reset-BRQueue
     Clear-Content -LiteralPath (Get-DomainQueuePath 'Challenge')
     Clear-Content -LiteralPath (Get-DomainQueuePath 'FunMode')
-    $nationName.Text = 'Ready?'
-    $nationImage.Source = New-BitmapImage $emptyImagePath
+    Set-NationDisplay ''
     $script:activeSettings.CurrentBRResult = ''
     $brResult.Text = [string][char]0x2014
     & $clearCurrentChallenge
